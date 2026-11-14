@@ -4,6 +4,7 @@
 // (берётся в аккаунте Google Analytics: Администратор → Потоки данных → ваш сайт).
 // Пока здесь пусто, счётчик не грузится и на скорость сайта не влияет.
 const GA_MEASUREMENT_ID = 'G-ZC7378W9KE';
+const GOOGLE_ADS_ID = 'AW-18571574935';
 
 (function () {
   const isValidId = /^G-[A-Z0-9]{6,}$/.test(GA_MEASUREMENT_ID);
@@ -27,6 +28,7 @@ const GA_MEASUREMENT_ID = 'G-ZC7378W9KE';
     // Обрезаем последнюю часть IP-адреса — меньше персональных данных
     anonymize_ip: true
   });
+  gtag('config', GOOGLE_ADS_ID);
 })();
 
 // ---------- События: клики по контактам и кнопке записи ----------
