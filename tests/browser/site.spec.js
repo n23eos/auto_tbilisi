@@ -62,10 +62,7 @@ test('главная: два входа на первом экране, парт
   await signup.click();
   await expect(page).toHaveURL(/#prices$/);
   await page.getByRole('link', { name: 'Контакты', exact: true }).click();
-  await page.getByRole('button', { name: 'Перезвоните мне' }).click();
-  await expect(page.locator('#cb-name')).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.locator('#cb-phone')).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.locator('#cb-name')).toBeFocused();
+  await expect(page.locator('#callback-form [data-booking-import-fallback]')).toBeVisible();
   expect(externalPosts).toEqual([]);
 });
 
@@ -78,24 +75,20 @@ test('цена теории в карточках обновляется вме�
   await expect(page.locator('[data-budget-price-source] [data-price-service="theory_group"]')).toHaveText('170 ₾');
 });
 
-test('без booking API остается рабочая форма обратного звонка', async ({page}) => {
+test('без booking API форма закрывается без отправки в email', async ({page, externalPosts}) => {
   await page.route('http://127.0.0.1:8881/', route => route.fulfill({
     contentType: 'text/html; charset=utf-8',
     body: indexSource.replace(/data-booking-api="[^"]*"/, 'data-booking-api=""'),
   }));
-  const submitted = [];
-  await page.route('https://formsubmit.co/ajax/**', route => {
-    submitted.push(route.request().postDataJSON());
-    return route.fulfill({json: {success: true}});
-  });
   await page.goto('/');
-  await page.locator('#cb-name').fill('Тестовый ученик');
-  await page.locator('#cb-phone').fill('+995 599 12 34 56');
-  await page.getByRole('button', {name: 'Перезвоните мне'}).click();
-  await expect(page.locator('.callback__success')).toBeVisible();
-  expect(submitted).toHaveLength(1);
-  expect(submitted[0]['Имя']).toBe('Тестовый ученик');
-  expect(submitted[0]['Телефон']).toBe('+995 599 12 34 56');
+  const form = page.locator('#callback-form');
+  await expect(form.locator('[data-booking-import-fallback]')).toContainText('Онлайн-запись временно недоступна');
+  await expect(form.locator('#cb-name')).toBeHidden();
+  await expect(form.locator('#cb-comment')).toBeHidden();
+  await form.evaluate(node => node.requestSubmit());
+  await page.waitForTimeout(100);
+  expect(externalPosts).toEqual([]);
+  await expect(form.locator('[data-booking-success]')).toBeHidden();
 });
 
 test('чат открывается без фокуса, закрывается и вручную открывается с фокусом', async ({ page }) => {

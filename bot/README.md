@@ -367,7 +367,15 @@ production migration сделайте export, а ежедневный зашиф
 
 ## Cutover и rollback групповых записей
 
-Новый writer включается только секретом `BOOKING_ENABLED=true`. До включения
+Для записи с главной страницы и из виджета сайта задайте в Worker
+`SITE_LEADS_CHAT_ID` с ID личного чата получателя. Его сверяют по доставленному
+уведомлению этого же бота. Режиму сайта нужны `BOT_TOKEN`, `BOOKING_SECRET`,
+`BOOKING_ALLOWED_ORIGINS`, `TURNSTILE_SECRET` и миграция 0006. Готовность формы
+показывает `booking_enabled` в публичном расписании. Минутный cron доставляет
+«Заявка с сайта» с контактами, группой и заполненным комментарием. Если чат
+сменился, ранее принятая заявка сохраняет первоначальное назначение.
+
+Полный режим, включая Telegram-анкету и админку, включается секретом `BOOKING_ENABLED=true`. До включения
 задайте `BOOKING_SECRET`, `BOOKING_ALLOWED_ORIGINS`, `TURNSTILE_SECRET`,
 `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ACCESS_ALLOWED_EMAILS`, `ADMIN_ORIGIN` и
 проверьте Access, staging D1, inbox/outbox и тестового Telegram bot.
@@ -425,19 +433,31 @@ npx wrangler secret put ROLLING_SCHEDULE_CAPACITY
 Флаг не открывает public/admin API и не заменяет `BOOKING_ENABLED` или Access.
 Для возврата к ручному режиму сохраните `ROLLING_SCHEDULE_ENABLED=false`.
 
-Cutover выполняется в одном окне:
+### Выпуск записи с сайта
+
+Сохраните и проверьте экспорт D1, примените миграции и выпустите Worker
+и сайт с поддержкой комментария. Для запуска с `BOOKING_ENABLED=false`
+задайте `SITE_LEADS_CHAT_ID` в production. Проверьте значение
+`booking_enabled` в ответе на `GET /api/v1/groups`, отправьте заявку с
+вымышленными контактами с главной страницы и сверьте сообщение в Telegram.
+Для остановки приема уберите `SITE_LEADS_CHAT_ID`. Ожидающие сообщения
+останутся в очереди до восстановления того же назначения. Перед сменой
+получателя проверьте состояния очереди.
+
+### Переход на полный режим записи
 
 1. Сделать D1 export и проверить свежесть backup.
 2. Накатить миграции, оставив `BOOKING_ENABLED` выключенным.
 3. Проверить public GET, admin auth и синтетическую запись в staging.
 4. Отключить старые writers дат: `/set дата_группы` и Python save_group.
-5. Отключить FormSubmit перед включением Worker POST, чтобы не было dual-send.
+5. Проверить, что формы сайта отправляют данные только в Worker.
 6. Включить `BOOKING_ENABLED=true`, затем проверить три reader и три канала
    записи на синтетических данных.
 
 Перед rollback остановить новый прием на сайте и в Telegram, дождаться пустого
 inbox и завершить либо явно отменить активные conversations. Затем выключить
-`BOOKING_ENABLED` и вернуть сайт на состояние до cutover. Эта настройка также
+`BOOKING_ENABLED` и убрать `SITE_LEADS_CHAT_ID`, если нужно остановить
+также прием с сайта. Выключение полного режима также
 закрывает admin API, поэтому новые bookings до повторного открытия проверяются
 сотрудником только через защищенный ручной доступ к D1. Не переносить их в
 legacy leads автоматически и не включать два writer одновременно. Outbox

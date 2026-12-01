@@ -85,5 +85,8 @@ test.describe('без JavaScript', () => {
     await expect(page.locator('#prices-table [data-price-service="theory_group"]')).toHaveText('150 ₾');
     await page.getByText('Рассчитать бюджет обучения', {exact: true}).click();
     await expect(page.getByText('Для расчета включите JavaScript', {exact: false})).toBeVisible();
+    const bookingForm = page.locator('#callback-form');
+    await expect(bookingForm.locator('[data-booking-submit]')).toBeDisabled();
+    expect(await bookingForm.getAttribute('action')).toBeNull();
   });
 });

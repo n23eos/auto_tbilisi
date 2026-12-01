@@ -29,6 +29,20 @@ describe("schema", () => {
     ]);
   });
 
+  it("добавляет nullable comment к bookings и ограничивает его 500 символами", async () => {
+    const columns = await db.prepare("PRAGMA table_info(bookings)").all<{ name: string; notnull: number }>();
+    expect(columns.results.find((column) => column.name === "comment")).toMatchObject({ notnull: 0 });
+
+    await expect(db.prepare(
+      `INSERT INTO bookings (
+         id, public_reference, name, phone, source, status, revision,
+         consent_version, consent_at, created_at, updated_at, comment
+       ) VALUES ('legacy-long-comment', 'BK-LONGCOMMENT', 'A', '+995599000001', 'legacy',
+                 'pending', 1, 'v1', '2030-01-01T00:00:00.000Z',
+                 '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z', ?)`,
+    ).bind("x".repeat(501)).run()).rejects.toThrow();
+  });
+
   it("submission_id уникален", async () => {
     const ins = "INSERT INTO leads (submission_id, name, phone, student_chat_id) VALUES (?, 'A', '+995599000000', 1)";
     await db.prepare(ins).bind("dup-1").run();

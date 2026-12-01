@@ -90,7 +90,7 @@ export async function runCleanup(db: D1Database): Promise<void> {
   await db
     .prepare(
       `UPDATE bookings
-       SET name = NULL, phone = NULL, student_chat_id = NULL,
+       SET name = NULL, phone = NULL, comment = NULL, student_chat_id = NULL,
            pii_erased_at = COALESCE(pii_erased_at, datetime('now')),
            updated_at = datetime('now')
        WHERE pii_erased_at IS NULL

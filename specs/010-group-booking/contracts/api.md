@@ -13,7 +13,9 @@ Base URL Worker задается конфигурацией; production hostname
 
 `POST /api/v1/bookings`, header `Idempotency-Key` случайный 128+ бит, ограниченный длиной 128 ASCII.
 
-Тело: `{group_id, group_revision, name, phone, consent_version, consent:true, source:"site_form"|"site_chat", turnstile_token}`. source недоверенная аналитическая метка, не полномочие. turnstile_token исключен из idempotency digest; replay с новой CAPTCHA и тем же бизнес-телом возвращает прежнюю квитанцию. Дополнительные поля отклоняются. student_chat_id/status/actor_id нельзя прислать из web.
+Тело: `{group_id, group_revision, name, phone, comment?, consent_version, consent:true, source:"site_form"|"site_chat", turnstile_token}`. source недоверенная аналитическая метка, не полномочие. turnstile_token исключен из idempotency digest; replay с новой CAPTCHA и тем же бизнес-телом возвращает прежнюю квитанцию. Дополнительные поля отклоняются. student_chat_id/status/actor_id нельзя прислать из web.
+
+Поле `comment` необязательно, до 500 символов. Пустой комментарий после удаления крайних пробелов эквивалентен отсутствующему. Получателя задает сервер.
 
 201 новый / 200 replay: `{reference,status:"pending",message:"Заявка принята. Ожидает подтверждения администратора",contact_method:"phone"}`. Сохраненный результат не содержит имени/телефона. 400 invalid, 409 group_changed/group_full/group_closed/idempotency_mismatch, 429 rate_limited, 503 unavailable. При group_changed вернуть только актуальную публичную группу. Повтор после сети использует тот же key/body, новая дата требует явного повторного согласия и нового key.
 
@@ -40,6 +42,7 @@ Base URL Worker задается конфигурацией; production hostname
 - Выбор -> повторная проверка -> анкета -> согласие -> атомарная booking command -> reference.
 - /set дата_группы после cutover возвращает ссылку на админку без записи старого facts.
 - Staff карточка без имени/телефона: reference, группа, status, ссылка в админку, быстрые кнопки. Любая кнопка заново проверяет actor, booking revision и group revision.
+- При настройке `SITE_LEADS_CHAT_ID` новая запись с сайта получает отдельное назначение в той же очереди. Бот отправляет заполненные данные в личный чат сотрудника, указанный при приеме заявки.
 - Исторические карточки leads продолжают legacy обработку; новые booking callbacks имеют отдельный namespace.
 
 ## Python чат

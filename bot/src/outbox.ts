@@ -46,6 +46,11 @@ interface OutboxRow {
 interface BookingDelivery {
   id: string;
   public_reference: string;
+  name: string | null;
+  phone: string | null;
+  comment: string | null;
+  source: string;
+  consent_version: string;
   student_chat_id: number | null;
   status: string;
   revision: number;
@@ -55,6 +60,13 @@ interface BookingDelivery {
   start_time: string | null;
   group_revision: number | null;
   group_lifecycle: string | null;
+}
+
+export function siteLeadsChatId(env: { SITE_LEADS_CHAT_ID?: string }): number | null {
+  const value = env.SITE_LEADS_CHAT_ID;
+  if (!value || !/^[1-9]\d*$/.test(value)) return null;
+  const chatId = Number(value);
+  return Number.isSafeInteger(chatId) && chatId > 0 ? chatId : null;
 }
 
 interface ConversationDelivery {
@@ -71,6 +83,7 @@ interface TelegramResult {
   messageId?: number;
   retryAfter?: number;
   errorCode?: number;
+  receiptMismatch?: boolean;
 }
 
 export interface ConversationPromptInput {
@@ -137,8 +150,11 @@ function retrySeconds(attempts: number): number {
   return 60 * 60;
 }
 
-async function claimNextOutbox(db: D1Database): Promise<OutboxRow | null> {
+async function claimNextOutbox(db: D1Database, scope: "all" | "site_leads"): Promise<OutboxRow | null> {
   const token = crypto.randomUUID();
+  const scopeSql = scope === "site_leads"
+    ? "AND recipient_key GLOB 'site_leads:*' AND recipient_role = 'staff' AND safe_template_id = 'staff_booking_created'"
+    : "";
   return db
     .prepare(
       `UPDATE outbox
@@ -151,6 +167,7 @@ async function claimNextOutbox(db: D1Database): Promise<OutboxRow | null> {
            (state = 'pending' AND (retry_at IS NULL OR retry_at <= datetime('now')))
            OR (state = 'sending' AND lease_until <= datetime('now'))
          )
+         ${scopeSql}
          ORDER BY julianday(created_at), id
          LIMIT 1
        )
@@ -213,7 +230,8 @@ async function postponeOutbox(
 async function bookingFor(db: D1Database, id: string): Promise<BookingDelivery | null> {
   return db
     .prepare(
-      `SELECT b.id, b.public_reference, b.student_chat_id, b.status, b.revision,
+      `SELECT b.id, b.public_reference, b.name, b.phone, b.comment, b.source,
+              b.consent_version, b.student_chat_id, b.status, b.revision,
               b.pii_erased_at, b.group_id, g.start_date, g.start_time,
               g.revision AS group_revision, g.lifecycle AS group_lifecycle
        FROM bookings b
@@ -222,6 +240,23 @@ async function bookingFor(db: D1Database, id: string): Promise<BookingDelivery |
     )
     .bind(id)
     .first<BookingDelivery>();
+}
+
+function siteLeadMessage(booking: BookingDelivery): string | null {
+  if (booking.pii_erased_at || !booking.name || !booking.phone) return null;
+  if (booking.source !== "site_form" && booking.source !== "site_chat") return null;
+  const group = booking.start_date
+    ? `${booking.start_date} ${booking.start_time ?? ""}`.trim()
+    : "группа не назначена";
+  const lines = [
+    "Заявка с сайта",
+    `Имя: ${booking.name}`,
+    `Телефон: ${booking.phone}`,
+    `Дата и время группы: ${group} (Тбилиси)`,
+    `Согласие: да (${booking.consent_version})`,
+  ];
+  if (booking.comment) lines.push(`Комментарий: ${booking.comment}`);
+  return lines.join("\n");
 }
 
 async function conversationFor(db: D1Database, id: string): Promise<ConversationDelivery | null> {
@@ -373,6 +408,69 @@ async function telegramSend(
   };
 }
 
+function normalizeTelegramText(value: string): string {
+  return value.replace(/\r\n?/g, "\n");
+}
+
+function botIdFromToken(token: string): number | null {
+  const prefix = token.split(":", 1)[0];
+  if (!/^[1-9]\d*$/.test(prefix)) return null;
+  const id = Number(prefix);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+async function telegramSendSiteLead(
+  env: Env,
+  chatId: number,
+  text: string,
+): Promise<TelegramResult> {
+  const fetchFn = env.__fetch ?? fetch;
+  let response: Response;
+  try {
+    response = await fetchFn(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    return { ok: false, status: 0 };
+  }
+  let body: any = null;
+  try {
+    body = await response.json();
+  } catch {
+    return { ok: false, status: response.status };
+  }
+  if (!response.ok || body?.ok !== true) {
+    return {
+      ok: false,
+      status: response.status,
+      retryAfter: body?.parameters?.retry_after,
+      errorCode: body?.error_code,
+    };
+  }
+
+  const result = body?.result;
+  const messageId = result?.message_id;
+  const expectedBotId = botIdFromToken(env.BOT_TOKEN);
+  const matches = Number.isSafeInteger(messageId)
+    && messageId > 0
+    && result?.chat?.id === chatId
+    && typeof result?.text === "string"
+    && normalizeTelegramText(result.text) === normalizeTelegramText(text)
+    && result?.from?.is_bot === true
+    && expectedBotId !== null
+    && result?.from?.id === expectedBotId;
+  if (!matches) return { ok: false, status: response.status, receiptMismatch: true };
+
+  const username = typeof result.from.username === "string" && /^[A-Za-z0-9_]{5,32}$/.test(result.from.username)
+    ? `@${result.from.username}`
+    : `id=${expectedBotId}`;
+  console.info(`Telegram подтвердил сайт-заявку: bot=${username} receipt_message_id=${messageId}`);
+  return { ok: true, status: response.status, messageId };
+}
+
 async function deliverOne(env: Env, row: OutboxRow): Promise<TelegramResult | "superseded" | "manual"> {
   if (row.recipient_role === "manual") return "manual";
 
@@ -391,6 +489,14 @@ async function deliverOne(env: Env, row: OutboxRow): Promise<TelegramResult | "s
   if (row.group_revision !== null && booking.group_revision !== row.group_revision) return "superseded";
 
   if (row.recipient_role === "staff") {
+    if (row.recipient_key.startsWith("site_leads:")) {
+      const configuredChatId = siteLeadsChatId(env);
+      if (configuredChatId === null || row.recipient_key !== `site_leads:${configuredChatId}`) return "manual";
+      if (row.safe_template_id !== "staff_booking_created") return "superseded";
+      const text = siteLeadMessage(booking);
+      if (!text) return "superseded";
+      return telegramSendSiteLead(env, configuredChatId, text);
+    }
     const rendered = staffMessage(env, booking);
     return telegramSend(env, Number(env.ADMIN_CHAT_ID), rendered.text, rendered.keyboard);
   }
@@ -403,11 +509,11 @@ async function deliverOne(env: Env, row: OutboxRow): Promise<TelegramResult | "s
 
 export async function dispatchOutbox(
   env: Env,
-  options: { limit?: number; afterSend?: (row: { id: string }) => Promise<void> } = {},
+  options: { limit?: number; scope?: "all" | "site_leads"; afterSend?: (row: { id: string }) => Promise<void> } = {},
 ): Promise<number> {
   let sent = 0;
   for (let i = 0; i < (options.limit ?? DEFAULT_BATCH); i += 1) {
-    const row = await claimNextOutbox(env.DB);
+    const row = await claimNextOutbox(env.DB, options.scope ?? "all");
     if (!row) break;
     const result = await deliverOne(env, row);
     if (result === "superseded") {
@@ -421,6 +527,10 @@ export async function dispatchOutbox(
     if (result.ok) {
       if (options.afterSend) await options.afterSend({ id: row.id });
       if (await finishOutbox(env.DB, row, "sent", { messageId: result.messageId })) sent += 1;
+      continue;
+    }
+    if (result.receiptMismatch) {
+      await finishOutbox(env.DB, row, "failed", { errorCode: "telegram_receipt_mismatch" });
       continue;
     }
 

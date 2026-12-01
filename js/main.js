@@ -72,7 +72,7 @@ document.documentElement.classList.add('has-js');
   });
 })();
 
-// Форма «Заказать звонок»: валидация + отправка через FormSubmit (AJAX)
+// Форма записи: единственный writer работает через booking API.
 (function () {
   const form = document.getElementById('callback-form');
   if (!form) return;
@@ -136,10 +136,12 @@ document.documentElement.classList.add('has-js');
     startBooking();
     return;
   }
+  showBookingUnavailable();
+  return;
 
   function startBooking(groupId) {
     return Promise.all([
-      import('./booking-form.js?v=6'),
+      import('./booking-form.js?v=7'),
       import('./groups.js?v=6'),
     ]).then(([booking, groups]) => {
       form.querySelector('[data-consultation-fallback]')?.remove();
@@ -155,174 +157,51 @@ document.documentElement.classList.add('has-js');
         form.scrollIntoView({behavior: 'smooth', block: 'center'});
         form.querySelector('[data-booking-group]')?.focus({preventScroll: true});
       }
-    }).catch(function () {
-      const controls = [
-        form.querySelector('[data-booking-group]')?.closest('[data-booking-only], .callback__field'),
-        form.querySelector('[data-booking-name]')?.closest('.callback__field'),
-        form.querySelector('[data-booking-phone]')?.closest('.callback__field'),
-        form.querySelector('[data-booking-consent]')?.closest('[data-booking-only], label'),
-        form.querySelector('[data-booking-captcha]'),
-        form.querySelector('[data-booking-submit]'),
-        form.querySelector('[data-callback-only]'),
-      ].filter(Boolean);
-      controls.forEach(node => { node.hidden = true; });
-      form.querySelector('[data-consultation-fallback]')?.remove();
-      form.querySelector('.callback__title').textContent = 'Связаться со школой';
-      document.querySelector('[data-booking-lede]').textContent = 'Напишите нам или позвоните, чтобы обсудить обучение и ближайшие группы.';
-      const fallback = document.createElement('section');
-      fallback.className = 'booking-fallback';
-      fallback.dataset.bookingImportFallback = '';
-      const message = document.createElement('p');
-      message.textContent = 'Онлайн-запись временно недоступна. Напишите нам или позвоните.';
-      const actions = document.createElement('div');
-      actions.className = 'booking-fallback__actions';
-      const whatsapp = document.createElement('a');
-      whatsapp.className = 'booking-fallback__link';
-      whatsapp.href = 'https://wa.me/995599987707';
-      whatsapp.textContent = 'Написать в WhatsApp';
-      const phone = document.createElement('a');
-      phone.className = 'booking-fallback__link';
-      phone.href = 'tel:+995599987707';
-      phone.textContent = 'Позвонить: +995 599 98 77 07';
-      const retry = document.createElement('button');
-      retry.className = 'booking-fallback__link booking-fallback__retry';
-      retry.type = 'button';
-      retry.textContent = 'Обновить страницу';
-      retry.addEventListener('click', () => window.location.reload());
-      actions.append(whatsapp, phone, retry);
-      fallback.append(message, actions);
-      form.append(fallback);
+    }).catch(showBookingUnavailable);
+  }
+
+  function showBookingUnavailable() {
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
     });
+    const controls = [
+      form.querySelector('[data-booking-group]')?.closest('[data-booking-only], .callback__field'),
+      form.querySelector('[data-booking-name]')?.closest('.callback__field'),
+      form.querySelector('[data-booking-phone]')?.closest('.callback__field'),
+      form.querySelector('[data-booking-comment]')?.closest('[data-booking-only], .callback__field'),
+      form.querySelector('[data-booking-consent]')?.closest('[data-booking-only], label'),
+      form.querySelector('[data-booking-captcha]'),
+      form.querySelector('[data-booking-submit]'),
+    ].filter(Boolean);
+    controls.forEach(node => { node.hidden = true; });
+    form.querySelector('[data-consultation-fallback]')?.remove();
+    if (form.querySelector('[data-booking-import-fallback]')) return;
+    form.querySelector('.callback__title').textContent = 'Связаться со школой';
+    document.querySelector('[data-booking-lede]').textContent = 'Напишите нам или позвоните, чтобы обсудить обучение и ближайшие группы.';
+    const fallback = document.createElement('section');
+    fallback.className = 'booking-fallback';
+    fallback.dataset.bookingImportFallback = '';
+    const message = document.createElement('p');
+    message.textContent = 'Онлайн-запись временно недоступна. Напишите нам или позвоните.';
+    const actions = document.createElement('div');
+    actions.className = 'booking-fallback__actions';
+    const whatsapp = document.createElement('a');
+    whatsapp.className = 'booking-fallback__link';
+    whatsapp.href = 'https://wa.me/995599987707';
+    whatsapp.textContent = 'Написать в WhatsApp';
+    const phone = document.createElement('a');
+    phone.className = 'booking-fallback__link';
+    phone.href = 'tel:+995599987707';
+    phone.textContent = 'Позвонить: +995 599 98 77 07';
+    const retry = document.createElement('button');
+    retry.className = 'booking-fallback__link booking-fallback__retry';
+    retry.type = 'button';
+    retry.textContent = 'Обновить страницу';
+    retry.addEventListener('click', () => window.location.reload());
+    actions.append(whatsapp, phone, retry);
+    fallback.append(message, actions);
+    form.append(fallback);
   }
-
-  const nameInput = form.querySelector('#cb-name');
-  const phoneInput = form.querySelector('#cb-phone');
-  const submitBtn = form.querySelector('.callback__submit');
-  const successMsg = form.querySelector('.callback__success');
-  const failMsg = form.querySelector('.callback__fail');
-
-  // Только известные значения: произвольный текст URL не попадает в заявку
-  // и аналитику. Выбор ученика сохраняется при переходе из тренажёра.
-  if (learningContext) {
-    const isPractice = goal === 'practice';
-    form.querySelector('.callback__title').textContent = isPractice ? 'Подобрать вождение' : 'Обсудить теорию';
-    const comment = form.querySelector('#cb-comment');
-    if (!comment.value) comment.value = isPractice
-      ? 'После тренажёра хочу подобрать практическое вождение.'
-      : 'После тренажёра хочу обсудить занятия по теории.';
-    if (typeof window.gtag === 'function') {
-      window.gtag('event', 'learning_form_view', learningContext);
-    }
-  }
-
-  const MIN_NAME_LENGTH = 2;
-  const MIN_PHONE_DIGITS = 9;
-  // Потолок ожидания ответа FormSubmit. Без него зависший запрос оставляет
-  // кнопку заблокированной с надписью «Отправляем…» навсегда: человек не видит
-  // ни успеха, ни ошибки и не знает, что можно позвонить. По таймауту сработает
-  // ветка .catch и покажет телефон школы.
-  const SUBMIT_TIMEOUT_MS = 15000;
-
-  function setFieldError(input, hasError) {
-    const errorEl = form.querySelector('[data-error-for="' + input.id + '"]');
-    input.classList.toggle('is-invalid', hasError);
-    // aria-invalid, а не только класс: подсказка связана с полем через
-    // aria-describedby и лежит в разметке всегда, но без этого атрибута
-    // скринридер зачитает её как обычное пояснение и при верно
-    // заполненном поле — то есть будет пугать ошибкой, которой нет.
-    input.setAttribute('aria-invalid', String(hasError));
-    if (errorEl) errorEl.classList.toggle('is-visible', hasError);
-  }
-
-  function isNameValid() {
-    return nameInput.value.trim().length >= MIN_NAME_LENGTH;
-  }
-
-  function isPhoneValid() {
-    const digits = phoneInput.value.replace(/\D/g, '');
-    return digits.length >= MIN_PHONE_DIGITS;
-  }
-
-  // Убираем ошибку, как только пользователь исправил поле
-  nameInput.addEventListener('input', function () {
-    if (isNameValid()) setFieldError(nameInput, false);
-  });
-  phoneInput.addEventListener('input', function () {
-    if (isPhoneValid()) setFieldError(phoneInput, false);
-  });
-
-  form.addEventListener('submit', function (event) {
-    event.preventDefault();
-
-    successMsg.hidden = true;
-    failMsg.hidden = true;
-
-    const nameOk = isNameValid();
-    const phoneOk = isPhoneValid();
-    setFieldError(nameInput, !nameOk);
-    setFieldError(phoneInput, !phoneOk);
-
-    if (!nameOk || !phoneOk) {
-      (nameOk ? phoneInput : nameInput).focus();
-      return;
-    }
-
-    // Honeypot: боты заполняют скрытое поле — молча "успех"
-    const honey = form.querySelector('input[name="_honey"]');
-    if (honey && honey.value) {
-      successMsg.hidden = false;
-      return;
-    }
-
-    submitBtn.disabled = true;
-    submitBtn.classList.add('is-loading');
-
-    const payload = {
-      'Имя': nameInput.value.trim(),
-      'Телефон': phoneInput.value.trim(),
-      'Комментарий': form.querySelector('#cb-comment').value.trim(),
-      _subject: 'Заявка с сайта: заказ звонка',
-      _template: 'table',
-      _captcha: 'false'
-    };
-    if (learningContext) {
-      payload['Источник'] = source === 'exam' ? 'Результат экзамена ПДД' : 'Тренировка ПДД';
-      payload['Интерес'] = goal === 'practice' ? 'Практическое вождение' : 'Теория';
-    }
-
-    fetch('https://formsubmit.co/ajax/6ed6e9175806c7f41929f562953ff7f2', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      },
-      body: JSON.stringify(payload),
-      // AbortSignal.timeout есть не во всех старых браузерах; там остаётся
-      // прежнее поведение без обрыва, а не падение на этапе отправки.
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
-        ? AbortSignal.timeout(SUBMIT_TIMEOUT_MS)
-        : undefined
-    })
-      .then(function (response) {
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        return response.json();
-      })
-      .then(function () {
-        successMsg.hidden = false;
-        form.reset();
-        // Заявка дошла — фиксируем конверсию в GA4
-        if (typeof window.gtag === 'function') {
-          window.gtag('event', 'generate_lead', { method: 'callback_form', ...(learningContext || {}) });
-        }
-      })
-      .catch(function () {
-        failMsg.hidden = false;
-      })
-      .finally(function () {
-        submitBtn.disabled = false;
-        submitBtn.classList.remove('is-loading');
-      });
-  });
 })();
 
 // Плавающая кнопка контактов: раскрытие списка, закрытие по Esc и клику вне

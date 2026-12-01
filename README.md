@@ -1,6 +1,6 @@
 # Автошкола на русском языке — Тбилиси
 
-**Avtoshkola.ge is the site of a Russian-language driving school in Tbilisi, together with the Telegram bot that takes its leads.** The landing page covers the course program, FAQ, contacts and a callback form that posts through FormSubmit. The practice section offers all 921 questions from teoria.on.ge in Russian, including 51 locally translated eco-driving questions, with topics, search, favorites and review sessions. Full coverage of the current official bank has not been verified. Progress is kept in localStorage. The bot runs on Cloudflare Workers with data in D1, alerts admins when it fails and drops applications older than 180 days. Plain HTML, CSS and JavaScript with no bundler, hosted on GitHub Pages.
+**Avtoshkola.ge is the site of a Russian-language driving school in Tbilisi, together with the Telegram bot that takes its leads.** The landing page covers the course program, FAQ, contacts and a group booking form that sends leads to the school’s Telegram bot. The practice section offers all 921 questions from teoria.on.ge in Russian, including 51 locally translated eco-driving questions, with topics, search, favorites and review sessions. Full coverage of the current official bank has not been verified. Progress is kept in localStorage. The bot runs on Cloudflare Workers with data in D1, alerts admins when it fails and drops applications older than 180 days. Plain HTML, CSS and JavaScript with no bundler, hosted on GitHub Pages.
 
 <div align="center">
 
@@ -17,17 +17,15 @@
 - `index.html` — вся страница
 - `css/tokens.css` — дизайн-токены (цвета OKLCH, шрифты, отступы, анимации)
 - `css/style.css` — стили
-- `js/main.js` — валидация и отправка формы
+- `js/main.js` подключает форму на главной странице
+- `js/booking-form.js` отправляет заявки с главной страницы и из виджета
 
-## Форма «Заказать звонок»
+## Заявки с сайта
 
-Заявки уходят через [FormSubmit.co](https://formsubmit.co) на `info@avtoshkola.ge` (пересылка ImprovMX на Gmail).
-
-**Важно (один раз):** после первой заявки FormSubmit пришлёт на эту почту письмо
-с кнопкой активации — нужно нажать «Activate», иначе заявки не будут доходить.
-
-Сменить почту: заменить адрес в `js/main.js` (строка с `formsubmit.co/ajax/...`)
-и в `index.html` (атрибут `action` формы).
+Ученик выбирает группу, вводит имя и телефон, при желании оставляет комментарий
+и подтверждает согласие. Worker сохраняет заявку в D1. Бот отправляет в
+настроенный личный чат сообщение «Заявка с сайта» с данными формы.
+Порядок настройки получателя и проверки доставки описан в [инструкции бота](bot/README.md#выпуск-записи-с-сайта).
 
 Адреса домена: `info@` — для клиентов, `partners@` — для партнёров.
 Пересылка настроена через ImprovMX (бесплатный тариф), записи MX ведут на mx1/mx2.improvmx.com.

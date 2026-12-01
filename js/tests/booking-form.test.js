@@ -41,7 +41,8 @@ test('booking POST не отправляет поля вне contract body', asy
   let request;
   await postBooking('https://booking.example/', {
     group_id: 'group-1', group_revision: 2, name: 'Анна', phone: '+995599123456',
-    consent_version: 'v1', consent: true, source: 'site_chat', turnstile_token: 'token',
+    comment: 'Позвоните после 18:00', consent_version: 'v1', consent: true,
+    source: 'site_chat', turnstile_token: 'token',
   }, '0123456789abcdef0123456789abcdef', {
     fetchImpl: async (url, options) => {
       request = {url, options};
@@ -50,6 +51,6 @@ test('booking POST не отправляет поля вне contract body', asy
   });
   assert.equal(request.url, 'https://booking.example/api/v1/bookings');
   assert.deepEqual(Object.keys(JSON.parse(request.options.body)).sort(), [
-    'consent', 'consent_version', 'group_id', 'group_revision', 'name', 'phone', 'source', 'turnstile_token',
+    'comment', 'consent', 'consent_version', 'group_id', 'group_revision', 'name', 'phone', 'source', 'turnstile_token',
   ]);
 });

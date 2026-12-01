@@ -9,6 +9,7 @@ import type {
   BookingStatus,
   CommandOutcome,
   CreateBookingInput,
+  CreateBookingOptions,
 } from "./booking-types";
 import {
   DomainError,
@@ -28,6 +29,7 @@ interface BookingRow {
   group_id: string | null;
   name: string | null;
   phone: string | null;
+  comment: string | null;
   student_chat_id: number | null;
   source: "telegram" | "site_form" | "site_chat" | "legacy";
   status: BookingStatus;
@@ -64,6 +66,7 @@ function mapBooking(row: BookingRow): Booking {
     groupId: row.group_id,
     name: row.name,
     phone: row.phone,
+    comment: row.comment,
     studentChatId: row.student_chat_id,
     source: row.source,
     status: row.status,
@@ -101,6 +104,15 @@ function normalizePhone(value: string): string {
   return normalized;
 }
 
+function normalizeComment(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new DomainError("invalid_comment", 400);
+  const normalized = value.trim();
+  if (!normalized) return undefined;
+  if (normalized.length > 500) throw new DomainError("invalid_comment", 400);
+  return normalized;
+}
+
 function integer(value: number, code: string): number {
   if (!Number.isInteger(value) || value < 1 || value > Number.MAX_SAFE_INTEGER) {
     throw new DomainError(code, 400);
@@ -115,6 +127,7 @@ function normalizedCreateInput(input: CreateBookingInput): Omit<CreateBookingInp
     "groupRevision",
     "name",
     "phone",
+    "comment",
     "consentVersion",
     "consentAt",
     "source",
@@ -150,11 +163,13 @@ function normalizedCreateInput(input: CreateBookingInput): Omit<CreateBookingInp
       throw new DomainError("invalid_fence", 400);
     }
   }
+  const comment = normalizeComment(input.comment);
   return {
     groupId: input.groupId,
     groupRevision: integer(input.groupRevision, "invalid_group_revision"),
     name: normalizeName(input.name),
     phone: normalizePhone(input.phone),
+    ...(comment === undefined ? {} : { comment }),
     consentVersion: input.consentVersion.trim(),
     source: input.source,
     ...(input.studentChatId === undefined ? {} : { studentChatId: input.studentChatId }),
@@ -248,11 +263,19 @@ export async function createBooking(
   idempotencyKey: string,
   hmacSecret: string,
   now = new Date(),
+  options: CreateBookingOptions = {},
 ): Promise<CommandOutcome<BookingReceipt>> {
   const input = normalizedCreateInput(rawInput);
   const digest = await commandDigest(hmacSecret, input);
   const replay = await findCommandReplay<BookingReceipt>(db, idempotencyKey, "booking.create", digest, now);
   if (replay) return replay;
+  const websiteLeadChatId = options.websiteLeadChatId;
+  if (websiteLeadChatId !== undefined && (!Number.isSafeInteger(websiteLeadChatId) || websiteLeadChatId <= 0)) {
+    throw new DomainError("invalid_website_lead_recipient", 500);
+  }
+  const staffRecipientKey = websiteLeadChatId !== undefined && input.source !== "telegram"
+    ? `site_leads:${websiteLeadChatId}`
+    : "staff";
   const createdAt = timestamp(now);
   const bookingId = crypto.randomUUID();
   const reference = `BK-${crypto.randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase()}`;
@@ -319,16 +342,17 @@ export async function createBooking(
   statements.push(
     db.prepare(
       `INSERT INTO bookings (
-         id, public_reference, group_id, name, phone, student_chat_id,
+         id, public_reference, group_id, name, phone, comment, student_chat_id,
          source, status, revision, consent_version, consent_at,
          created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?, ?)`,
     ).bind(
       bookingId,
       reference,
       input.groupId,
       input.name,
       input.phone,
+      input.comment ?? null,
       input.studentChatId ?? null,
       input.source,
       input.consentVersion,
@@ -351,7 +375,7 @@ export async function createBooking(
       groupId: input.groupId,
       eventType: "booking_created",
       safeTemplateId: "staff_booking_created",
-      recipientKey: "staff",
+      recipientKey: staffRecipientKey,
       recipientRole: "staff",
       createdAt,
     }),

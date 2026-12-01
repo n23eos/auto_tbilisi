@@ -201,7 +201,7 @@ for (const example of [
   });
 }
 
-test('ошибка импорта booking блокирует native FormSubmit и оставляет прямые контакты', async ({page, context}) => {
+test('ошибка импорта booking блокирует отправку и оставляет прямые контакты', async ({page, context}) => {
   const state = await bookingFixture(context);
   await context.route(/^http:\/\/127\.0\.0\.1:8881\/js\/main\.js\?v=\d+$/, route => route.fulfill({
     contentType: 'text/javascript; charset=utf-8',
@@ -230,6 +230,53 @@ test('из консультации можно выбрать открытую �
   await expect(form.locator('#cb-group')).toHaveValue('group-1');
   await expect(form.locator('#cb-name')).toBeVisible();
   await expect(form.getByRole('button', {name: 'Отправить заявку'})).toBeEnabled();
+  expect(state.bookingCalls).toEqual([]);
+});
+
+test('вход из объявления на #groups открывает форму и отправляет комментарий в booking API', async ({page, context}) => {
+  const state = await bookingFixture(context);
+  await page.goto('/#groups');
+  await page.getByRole('button', {name: 'Закрыть чат'}).click();
+  await page.getByRole('region', {name: 'Выберите дату старта'})
+    .getByRole('button', {name: 'Записаться в эту группу'}).click();
+  const form = page.locator('#callback-form');
+  await expect(form.locator('#cb-group')).toHaveValue('group-1');
+  await expect(form.locator('#cb-comment')).toBeVisible();
+  await form.locator('#cb-name').fill('Анна');
+  await form.locator('#cb-phone').fill('+995 599 12 34 56');
+  await form.locator('#cb-comment').fill('Позвоните после 18:00');
+  await form.locator('[data-booking-consent]').check();
+  await form.getByRole('button', {name: 'Отправить заявку'}).click();
+  await expect(form.locator('[data-booking-success]')).toContainText('GR-TEST-1');
+  expect(state.bookingCalls.at(-1).body).toMatchObject({
+    group_id: 'group-1',
+    group_revision: 2,
+    name: 'Анна',
+    phone: '+995599123456',
+    comment: 'Позвоните после 18:00',
+    consent: true,
+    source: 'site_form',
+  });
+  await expect(form.locator('#cb-comment')).toHaveValue('');
+  expect(state.externalCalls).toEqual([]);
+});
+
+test('комментарий длиннее 500 символов не отправляется', async ({page, context}) => {
+  const state = await bookingFixture(context);
+  await page.goto('/');
+  await page.getByRole('button', {name: 'Закрыть чат'}).click();
+  await page.locator('.groups__book').click();
+  const form = page.locator('#callback-form');
+  await form.locator('#cb-name').fill('Анна');
+  await form.locator('#cb-phone').fill('+995 599 12 34 56');
+  await form.locator('#cb-comment').evaluate(node => {
+    node.value = 'а'.repeat(501);
+    node.dispatchEvent(new Event('input', {bubbles: true}));
+  });
+  await form.locator('[data-booking-consent]').check();
+  await form.getByRole('button', {name: 'Отправить заявку'}).click();
+  await expect(form.locator('[data-booking-fail]')).toContainText('не должен быть длиннее 500');
+  await expect(form.locator('#cb-comment')).toHaveAttribute('aria-invalid', 'true');
   expect(state.bookingCalls).toEqual([]);
 });
 
@@ -277,6 +324,7 @@ test('повтор после сети сохраняет key, а новая д�
   await expect(form.locator('[data-booking-success]')).toContainText('GR-TEST-1');
   expect(state.bookingCalls[2].key).not.toBe(state.bookingCalls[1].key);
   expect(state.bookingCalls[2].body.group_revision).toBe(3);
+  expect(state.bookingCalls[2].body).not.toHaveProperty('comment');
 });
 
 test('форма внутри чата работает при отказе AI и не передает PII модели', async ({page, context}) => {
@@ -289,10 +337,12 @@ test('форма внутри чата работает при отказе AI �
   await booking.locator('[data-booking-group]').selectOption('group-1');
   await booking.locator('[data-booking-name]').fill('Иван');
   await booking.locator('[data-booking-phone]').fill('+995 599 11 22 33');
+  await booking.locator('[data-booking-comment]').fill('Нужна вечерняя группа');
   await booking.locator('[data-booking-consent]').check();
   await booking.getByRole('button', {name: 'Отправить заявку'}).click();
   await expect(booking.locator('[data-booking-success]')).toContainText('GR-TEST-1');
   expect(state.bookingCalls.at(-1).body.source).toBe('site_chat');
+  expect(state.bookingCalls.at(-1).body.comment).toBe('Нужна вечерняя группа');
   expect(state.chatCalls).toEqual([]);
 });
 
@@ -307,10 +357,12 @@ test('чат FAQ получает расписание и отправляет �
   await groupSelect.selectOption('group-1');
   await booking.locator('[data-booking-name]').fill('Мария');
   await booking.locator('[data-booking-phone]').fill('+995 599 44 55 66');
+  await booking.locator('[data-booking-comment]').fill('Ответить после 17:00');
   await booking.locator('[data-booking-consent]').check();
   await booking.getByRole('button', {name: 'Отправить заявку'}).click();
   await expect(booking.locator('[data-booking-success]')).toContainText('GR-TEST-1');
   expect(state.bookingCalls.at(-1).body.source).toBe('site_chat');
+  expect(state.bookingCalls.at(-1).body.comment).toBe('Ответить после 17:00');
   expect(state.chatCalls).toEqual([]);
 });
 

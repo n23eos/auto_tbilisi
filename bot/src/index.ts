@@ -3,7 +3,7 @@ import { runCleanup } from "./cleanup";
 import { alertAdmins } from "./alert";
 import { routeBookingRequest } from "./booking-api";
 import { acceptInboxUpdate, drainInbox } from "./inbox";
-import { dispatchOutbox } from "./outbox";
+import { dispatchOutbox, siteLeadsChatId } from "./outbox";
 import { maintainRollingSchedule, rollingScheduleConfig } from "./rolling-groups";
 import type { Env } from "./types";
 
@@ -140,6 +140,15 @@ export default {
       } catch (error) {
         failed.push("outbox");
         console.error(`dispatchOutbox упал (${errorClass(error)})`);
+      }
+    } else if (siteLeadsChatId(env) !== null && env.BOT_TOKEN?.trim()) {
+      try {
+        // Site-only режим не захватывает student/staff события закрытого
+        // Telegram-контура, поэтому их lease и retry остаются нетронутыми.
+        await dispatchOutbox(env, { scope: "site_leads" });
+      } catch (error) {
+        failed.push("site_leads_outbox");
+        console.error(`dispatchOutbox site_leads упал (${errorClass(error)})`);
       }
     }
     if (controller.cron !== "0 3 * * *") {

@@ -1,6 +1,6 @@
 import {canBookGroup, formatGroupDate, groupStatusText, validateGroupsPayload} from './groups-logic.js?v=2';
 
-const CONSENT_VERSION = 'group-booking-v1-2026-09-29';
+const CONSENT_VERSION = 'group-booking-v2-2026-12-01';
 const TURNSTILE_SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
 let turnstileLoader;
 
@@ -129,6 +129,7 @@ export function mountBookingForm(form, {
   const groupSelect = find(form, 'group');
   const nameInput = find(form, 'name', '#cb-name');
   const phoneInput = find(form, 'phone', '#cb-phone');
+  const commentInput = find(form, 'comment', '#cb-comment');
   const consent = find(form, 'consent');
   const captcha = find(form, 'captcha');
   const submit = find(form, 'submit', '[type="submit"]');
@@ -141,6 +142,7 @@ export function mountBookingForm(form, {
     groupSelect?.closest('[data-booking-only], .callback__field, label'),
     nameInput?.closest('.callback__field, label'),
     phoneInput?.closest('.callback__field, label'),
+    commentInput?.closest('.callback__field, label'),
     consent?.closest('[data-booking-only], label'),
     captcha,
     submit,
@@ -245,17 +247,22 @@ export function mountBookingForm(form, {
     const group = snapshot?.groups?.find(item => item.id === groupSelect?.value);
     const name = nameInput?.value.trim() || '';
     const phone = normalizePhone(phoneInput?.value);
+    const comment = commentInput?.value.trim() || '';
     const validName = name.length >= 2 && name.length <= 100;
     const validPhone = Boolean(phone);
+    const validComment = comment.length <= 500;
     setFieldError(form, nameInput, !validName);
     setFieldError(form, phoneInput, !validPhone);
+    setFieldError(form, commentInput, !validComment);
     if (!group || !canBookGroup(group)) {
       groupSelect?.focus();
       showFailure('Выберите открытую группу из актуального расписания.');
       return null;
     }
-    if (!validName || !validPhone) {
-      (validName ? phoneInput : nameInput)?.focus();
+    if (!validName || !validPhone || !validComment) {
+      const invalidInput = !validName ? nameInput : !validPhone ? phoneInput : commentInput;
+      invalidInput?.focus();
+      if (!validComment) showFailure('Комментарий не должен быть длиннее 500 символов.');
       return null;
     }
     if (!consent?.checked) {
@@ -268,7 +275,7 @@ export function mountBookingForm(form, {
       showFailure('Подтвердите, что вы не робот.');
       return null;
     }
-    return {
+    const body = {
       group_id: group.id,
       group_revision: group.revision,
       name,
@@ -277,6 +284,8 @@ export function mountBookingForm(form, {
       consent: true,
       source,
     };
+    if (comment) body.comment = comment;
+    return body;
   }
 
   async function handleSubmit(event) {
@@ -305,6 +314,7 @@ export function mountBookingForm(form, {
         pending = null;
         nameInput.value = '';
         phoneInput.value = '';
+        if (commentInput) commentInput.value = '';
         consent.checked = false;
         if (typeof window.gtag === 'function') window.gtag('event', 'generate_lead', {method: source});
         return;
@@ -343,7 +353,7 @@ export function mountBookingForm(form, {
 
   renderGroups(snapshot, undefined, snapshotState);
   form.addEventListener('submit', handleSubmit);
-  [nameInput, phoneInput].forEach(input => input?.addEventListener('input', () => {
+  [nameInput, phoneInput, commentInput].forEach(input => input?.addEventListener('input', () => {
     setFieldError(form, input, false);
   }));
   window.addEventListener('group-booking:snapshot', event => {
@@ -400,7 +410,8 @@ export function createChatBookingForm() {
       <label>Группа<select data-booking-group required></select></label>
       <label>Ваше имя<input id="chat-booking-name" data-booking-name type="text" autocomplete="name" maxlength="100" required><span class="callback__error" data-error-for="chat-booking-name">Напишите имя - хотя бы пару букв.</span></label>
       <label>Телефон<input id="chat-booking-phone" data-booking-phone type="tel" autocomplete="tel" placeholder="+995 5XX XX XX XX" required><span class="callback__error" data-error-for="chat-booking-phone">Укажите номер в международном формате с плюсом.</span></label>
-      <label class="school-chat__booking-consent"><input data-booking-consent type="checkbox" required> Согласен на обработку имени и телефона для этой заявки</label>
+      <label>Комментарий (необязательно)<textarea id="chat-booking-comment" data-booking-comment rows="2" maxlength="500" placeholder="Например: удобно говорить после 18:00" aria-describedby="chat-booking-comment-error"></textarea><span class="callback__error" id="chat-booking-comment-error" data-error-for="chat-booking-comment">Не больше 500 символов.</span></label>
+      <label class="school-chat__booking-consent"><input data-booking-consent type="checkbox" required> Согласен на обработку данных этой заявки</label>
       <div data-booking-captcha tabindex="-1"></div>
       <button type="submit" data-booking-submit><span data-booking-submit-label>Отправить заявку</span></button>
       <p class="callback__success" data-booking-success role="status" hidden></p>

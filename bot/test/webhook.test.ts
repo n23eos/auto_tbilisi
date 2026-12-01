@@ -1,6 +1,8 @@
 import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
+import { createBooking } from "../src/bookings";
+import { insertBooking, insertGroup } from "./group-fixtures";
 
 // Два разных секрета: путь и заголовок больше не совпадают.
 const PATH_SECRET = "put-sekret";
@@ -288,5 +290,72 @@ describe("webhook", () => {
       .prepare("SELECT count(*) AS n FROM processed_updates WHERE update_id = 777")
       .first<{ n: number }>();
     expect(left!.n).toBe(0);
+  });
+
+  it("site-only cron доставляет только закрепленные сайт-заявки", async () => {
+    const calls: any[] = [];
+    const fetchFn = vi.fn(async (_url: string, init: RequestInit) => {
+      const request = JSON.parse(String(init.body));
+      calls.push(request);
+      return new Response(JSON.stringify({
+        ok: true,
+        result: {
+          message_id: 901,
+          from: { id: 123456789, is_bot: true, username: "avtoshkola_test_bot" },
+          chat: { id: request.chat_id, type: "private" },
+          text: request.text,
+        },
+      }));
+    }) as unknown as typeof fetch;
+    const e = makeEnv(fetchFn) as any;
+    e.BOT_TOKEN = "123456789:test-token";
+    e.BOOKING_ENABLED = "false";
+    e.SITE_LEADS_CHAT_ID = "812345901";
+    const siteGroupId = await insertGroup(e.DB, {
+      id: "site-cron-group",
+      sequence: 901,
+      startDate: "2099-11-01",
+    });
+    await createBooking(
+      e.DB,
+      {
+        groupId: siteGroupId,
+        groupRevision: 1,
+        name: "Сайт Ученик",
+        phone: "+995599000901",
+        consentVersion: "booking-v1",
+        source: "site_form",
+      },
+      crypto.randomUUID(),
+      "x".repeat(64),
+      new Date("2030-01-01T00:00:00.000Z"),
+      { websiteLeadChatId: 812345901 },
+    );
+    const telegramGroupId = await insertGroup(e.DB, {
+      id: "telegram-cron-group",
+      sequence: 902,
+      startDate: "2099-11-02",
+    });
+    await insertBooking(e.DB, {
+      groupId: telegramGroupId,
+      source: "telegram",
+      studentChatId: 7902,
+    });
+
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      await worker.scheduled!({ cron: "* * * * *", scheduledTime: Date.now() } as any, e);
+    } finally {
+      info.mockRestore();
+    }
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].chat_id).toBe(812345901);
+    expect(calls[0].text.split("\n")[0]).toBe("Заявка с сайта");
+    const foreign = await (e.DB as D1Database).prepare(
+      "SELECT state FROM outbox WHERE recipient_key NOT LIKE 'site_leads:%'",
+    ).all<{ state: string }>();
+    expect(foreign.results).toHaveLength(2);
+    expect(foreign.results.every((row) => row.state === "pending")).toBe(true);
   });
 });

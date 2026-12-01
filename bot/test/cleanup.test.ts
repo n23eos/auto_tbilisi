@@ -143,30 +143,32 @@ describe("runCleanup", () => {
     const groupId = await insertGroup(db(), { id: "cleanup-group", sequence: 91, startDate: "2099-12-01" });
     await db().prepare(
       `INSERT INTO bookings (
-         id, public_reference, group_id, name, phone, student_chat_id, source,
+         id, public_reference, group_id, name, phone, comment, student_chat_id, source,
          status, revision, consent_version, consent_at, created_at, updated_at, terminal_at
        ) VALUES
-       ('terminal-old', 'BK-CLEAN-1', ?, 'Имя 1', '+995599000101', 101, 'telegram',
+       ('terminal-old', 'BK-CLEAN-1', ?, 'Имя 1', '+995599000101', 'Комментарий 1', 101, 'telegram',
         'declined', 1, 'v1', datetime('now', '-100 days'), datetime('now', '-100 days'), datetime('now', '-100 days'), datetime('now', '-91 days')),
-       ('created-old', 'BK-CLEAN-2', ?, 'Имя 2', '+995599000102', 102, 'telegram',
+       ('created-old', 'BK-CLEAN-2', ?, 'Имя 2', '+995599000102', 'Комментарий 2', 102, 'telegram',
         'pending', 1, 'v1', datetime('now', '-181 days'), datetime('now', '-181 days'), datetime('now', '-181 days'), NULL),
-       ('fresh-booking', 'BK-CLEAN-3', ?, 'Имя 3', '+995599000103', 103, 'telegram',
+       ('fresh-booking', 'BK-CLEAN-3', ?, 'Имя 3', '+995599000103', 'Свежий комментарий', 103, 'telegram',
         'pending', 1, 'v1', datetime('now', '-10 days'), datetime('now', '-10 days'), datetime('now', '-10 days'), NULL)`,
     ).bind(groupId, groupId, groupId).run();
 
     await runCleanup(db());
 
     const rows = await db().prepare(
-      "SELECT id, name, phone, student_chat_id, pii_erased_at FROM bookings WHERE id LIKE '%old' OR id = 'fresh-booking' ORDER BY id",
+      "SELECT id, name, phone, comment, student_chat_id, pii_erased_at FROM bookings WHERE id LIKE '%old' OR id = 'fresh-booking' ORDER BY id",
     ).all<any>();
     const byId = Object.fromEntries(rows.results.map((row) => [row.id, row]));
     for (const id of ["terminal-old", "created-old"]) {
       expect(byId[id].name).toBeNull();
       expect(byId[id].phone).toBeNull();
+      expect(byId[id].comment).toBeNull();
       expect(byId[id].student_chat_id).toBeNull();
       expect(byId[id].pii_erased_at).toBeTruthy();
     }
     expect(byId["fresh-booking"].phone).toBe("+995599000103");
+    expect(byId["fresh-booking"].comment).toBe("Свежий комментарий");
   });
 
   it("очищает inbox payload за 24 часа, marker за 7 дней и служебные TTL", async () => {

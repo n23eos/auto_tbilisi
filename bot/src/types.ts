@@ -5,6 +5,10 @@ export interface Env {
   WEBHOOK_HEADER_SECRET: string; // значение X-Telegram-Bot-Api-Secret-Token
   ADMIN_CHAT_ID: string; // ID закрытой группы админов, строкой из vars
   ADMIN_IDS: string;     // Telegram ID админов через запятую
+  // Личный чат для заявок с сайта отделен от staff-контура. Значение
+  // фиксируется в recipient_key события, чтобы смена настройки не
+  // переадресовала уже сохраненную заявку другому получателю.
+  SITE_LEADS_CHAT_ID?: string;
   // Новый контур включается только явным значением true. Так миграция и деплой
   // кода сами по себе не переключают существующие заявки на другой writer.
   BOOKING_ENABLED?: string;

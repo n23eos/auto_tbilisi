@@ -34,6 +34,111 @@ describe("createBooking", () => {
     expect((await db.prepare("SELECT COUNT(*) AS count FROM outbox WHERE booking_id = ?").bind(result.result.id).first<{ count: number }>())?.count).toBe(1);
   });
 
+  it("сохраняет trimmed comment только в booking", async () => {
+    const groupId = await insertGroup(db, { sequence: 1, startDate: "2030-02-08" });
+    const comment = "Хочу уточнить про занятия по выходным";
+    const key = operationId("booking-comment");
+    const result = await createBooking(
+      db,
+      { ...bookingInput(groupId), comment: `  ${comment}  ` },
+      key,
+      TEST_SECRET,
+      TEST_NOW,
+    );
+
+    expect((await getBooking(db, result.result.id))?.comment).toBe(comment);
+    const audit = await db.prepare("SELECT old_state, new_state FROM audit_events WHERE entity_id = ?")
+      .bind(result.result.id).first<{ old_state: string | null; new_state: string | null }>();
+    const outbox = await db.prepare("SELECT * FROM outbox WHERE booking_id = ?")
+      .bind(result.result.id).first<Record<string, unknown>>();
+    const commandResult = await db.prepare("SELECT result_json FROM command_results WHERE operation_id = ?")
+      .bind(key).first<{ result_json: string }>();
+    expect(JSON.stringify(audit)).not.toContain(comment);
+    expect(JSON.stringify(outbox)).not.toContain(comment);
+    expect(commandResult?.result_json).not.toContain(comment);
+  });
+
+  it("исключает пустой comment из digest старого replay", async () => {
+    const groupId = await insertGroup(db, { sequence: 1, startDate: "2030-02-09" });
+    const key = operationId("empty-comment-replay");
+    const input = bookingInput(groupId);
+    const first = await createBooking(db, input, key, TEST_SECRET, TEST_NOW);
+
+    await expect(createBooking(
+      db,
+      { ...input, comment: "   " },
+      key,
+      TEST_SECRET,
+      TEST_NOW,
+    )).resolves.toEqual({ replayed: true, result: first.result });
+  });
+
+  it("отклоняет comment длиннее 500 символов", async () => {
+    const groupId = await insertGroup(db, { sequence: 1, startDate: "2030-02-10" });
+
+    await expect(createBooking(
+      db,
+      { ...bookingInput(groupId), comment: "x".repeat(501) },
+      operationId("long-comment"),
+      TEST_SECRET,
+      TEST_NOW,
+    )).rejects.toMatchObject({ code: "invalid_comment", status: 400 });
+    expect((await db.prepare("SELECT COUNT(*) AS count FROM bookings").first<{ count: number }>())?.count).toBe(0);
+  });
+
+  it("адресует единственное staff событие website lead в site_leads", async () => {
+    const groupId = await insertGroup(db, { sequence: 1, startDate: "2030-02-11" });
+    const key = operationId("site-lead-recipient");
+    const result = await createBooking(
+      db,
+      bookingInput(groupId),
+      key,
+      TEST_SECRET,
+      TEST_NOW,
+      { websiteLeadChatId: 812345678 },
+    );
+
+    const events = await db.prepare(
+      "SELECT event_id, safe_template_id, recipient_key, recipient_role FROM outbox WHERE booking_id = ?",
+    ).bind(result.result.id).all<Record<string, unknown>>();
+    expect(events.results).toEqual([{
+      event_id: `${key}:booking_created:staff`,
+      safe_template_id: "staff_booking_created",
+      recipient_key: "site_leads:812345678",
+      recipient_role: "staff",
+    }]);
+  });
+
+  it("не применяет website lead адресацию к Telegram", async () => {
+    const groupId = await insertGroup(db, { sequence: 1, startDate: "2030-02-12" });
+    const result = await createBooking(
+      db,
+      { ...bookingInput(groupId), source: "telegram", studentChatId: 7002 },
+      operationId("telegram-recipient"),
+      TEST_SECRET,
+      TEST_NOW,
+      { websiteLeadChatId: 812345678 },
+    );
+
+    const staffEvent = await db.prepare(
+      "SELECT recipient_key FROM outbox WHERE booking_id = ? AND recipient_role = 'staff'",
+    ).bind(result.result.id).first<{ recipient_key: string }>();
+    expect(staffEvent?.recipient_key).toBe("staff");
+  });
+
+  it("отклоняет group chat как website lead recipient", async () => {
+    const groupId = await insertGroup(db, { sequence: 1, startDate: "2030-02-13" });
+
+    await expect(createBooking(
+      db,
+      bookingInput(groupId),
+      operationId("invalid-site-lead-recipient"),
+      TEST_SECRET,
+      TEST_NOW,
+      { websiteLeadChatId: -1001234567890 },
+    )).rejects.toMatchObject({ code: "invalid_website_lead_recipient", status: 500 });
+  });
+
   it("replay возвращает ту же квитанцию, а другое тело отклоняет", async () => {
     const groupId = await insertGroup(db, { sequence: 1, startDate: "2030-02-15" });
     const key = operationId("booking-replay");

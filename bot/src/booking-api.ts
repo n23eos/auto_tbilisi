@@ -3,10 +3,10 @@ import { publicGroups, listGroups, previewSchedule, commitSchedule, patchGroup }
 import { createBooking, findBookingReplay, bookingAction, listBookings, getBooking } from "./bookings";
 import { type ScheduleCommand, type CreateBookingInput, type GroupPatch, type BookingActionInput } from "./booking-types";
 import { DomainError } from "./booking-commands";
-import { listNotifications, notificationAction } from "./outbox";
+import { listNotifications, notificationAction, siteLeadsChatId } from "./outbox";
 
 export interface BookingAPIEnv extends AdminConfig {
- DB: D1Database; BOOKING_ENABLED?: string; PUBLIC_SCHEDULE_ENABLED?: string; BOOKING_ALLOWED_ORIGINS?: string; TURNSTILE_SECRET?: string; ASSETS?: Fetcher;
+ DB: D1Database; BOT_TOKEN?: string; SITE_LEADS_CHAT_ID?: string; BOOKING_ENABLED?: string; PUBLIC_SCHEDULE_ENABLED?: string; BOOKING_ALLOWED_ORIGINS?: string; TURNSTILE_SECRET?: string; ASSETS?: Fetcher;
 }
 const MAX_BODY=16384;
 const MUTATIONS=new Set(["POST","PATCH","PUT","DELETE"]);
@@ -30,9 +30,25 @@ async function body(request:Request):Promise<Record<string,unknown>>{
 function only(value:Record<string,unknown>,keys:string[]){if(Object.keys(value).some(k=>!keys.includes(k)))throw new DomainError("invalid_fields",400);}
 function key(request:Request){const v=request.headers.get("Idempotency-Key")??"";if(!/^[a-zA-Z0-9:_-]{22,128}$/.test(v))throw new DomainError("invalid_idempotency_key",400);return v;}
 function bookingEnabled(env:BookingAPIEnv){return env.BOOKING_ENABLED==="true"&&Boolean(env.BOOKING_SECRET&&env.BOOKING_SECRET.length>=32);}
-function enabled(env:BookingAPIEnv){if(!bookingEnabled(env))throw new DomainError("booking_unconfigured",503);}
-function publicScheduleEnabled(env:BookingAPIEnv){return env.PUBLIC_SCHEDULE_ENABLED==="true"||bookingEnabled(env);}
 function origins(env:BookingAPIEnv){return (env.BOOKING_ALLOWED_ORIGINS??"").split(",").map(x=>x.trim()).filter(Boolean);}
+function validOrigin(value: string) {
+ try {
+  const url = new URL(value);
+  return (url.protocol === "https:" || url.protocol === "http:") && url.origin === value;
+ } catch {
+  return false;
+ }
+}
+function siteBookingChatId(env: BookingAPIEnv) {
+ const allowed = origins(env);
+ if (!env.BOOKING_SECRET || env.BOOKING_SECRET.length < 32 || !env.TURNSTILE_SECRET?.trim()
+     || !env.BOT_TOKEN?.trim() || !allowed.length || !allowed.every(validOrigin)) return null;
+ return siteLeadsChatId(env);
+}
+function publicBookingEnabled(env:BookingAPIEnv){return bookingEnabled(env)||siteBookingChatId(env)!==null;}
+function enabled(env:BookingAPIEnv){if(!bookingEnabled(env))throw new DomainError("booking_unconfigured",503);}
+function publicEnabled(env:BookingAPIEnv){if(!publicBookingEnabled(env))throw new DomainError("booking_unconfigured",503);}
+function publicScheduleEnabled(env:BookingAPIEnv){return env.PUBLIC_SCHEDULE_ENABLED==="true"||publicBookingEnabled(env);}
 function cors(request:Request,env:BookingAPIEnv):Record<string,string>{const origin=request.headers.get("Origin");return origin&&origins(env).includes(origin)?{"Access-Control-Allow-Origin":origin,"Vary":"Origin"}:{};}
 async function rateLimit(request:Request,env:BookingAPIEnv){
  const ip=request.headers.get("CF-Connecting-IP")??"unknown";
@@ -69,19 +85,21 @@ export function createBookingRouter(deps:RouterDependencies={authorize:authorize
     if(path==="/api/v1/groups"&&request.method==="GET"){
      if(!publicScheduleEnabled(env))throw new DomainError("schedule_unconfigured",503);
      if(url.searchParams.get("service_id")&&url.searchParams.get("service_id")!=="theory_group")throw new DomainError("invalid_service",400);
-     return json(await publicGroups(env.DB,new Date(),bookingEnabled(env)),200,c);
+     return json(await publicGroups(env.DB,new Date(),publicBookingEnabled(env)),200,c);
     }
-    enabled(env);
+    publicEnabled(env);
     if(request.method==="OPTIONS")return new Response(null,{status:204,headers:{...c,"Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Idempotency-Key","Access-Control-Max-Age":"600"}});
     if(path==="/api/v1/bookings"&&request.method==="POST"){
      if(!origin||!origins(env).includes(origin))throw new DomainError("origin_not_allowed",403);
-     const value=await body(request);only(value,["group_id","group_revision","name","phone","consent_version","consent","source","turnstile_token"]);
+     const value=await body(request);only(value,["group_id","group_revision","name","phone","comment","consent_version","consent","source","turnstile_token"]);
      if(value.consent!==true||typeof value.turnstile_token!=="string"||value.turnstile_token.length>2048||!value.turnstile_token||!["site_form","site_chat"].includes(String(value.source)))throw new DomainError("invalid_body",400);
      const {turnstile_token,consent,...business}=value;const input=internal(business);const k=key(request);
      const replay=await findBookingReplay(env.DB,input as unknown as CreateBookingInput,k,env.BOOKING_SECRET!);
      if(replay)return json(receipt(replay.result),200,c);
      await rateLimit(request,env);await deps.verifyCaptcha(request,env,turnstile_token);
-     const outcome=await createBooking(env.DB,input as unknown as CreateBookingInput,k,env.BOOKING_SECRET!);
+     const websiteLeadChatId=siteBookingChatId(env);
+     const outcome=await createBooking(env.DB,input as unknown as CreateBookingInput,k,env.BOOKING_SECRET!,undefined,
+       websiteLeadChatId===null?undefined:{websiteLeadChatId});
      return json(receipt(outcome.result),outcome.replayed?200:201,c);
     }
     return json({error:"not_found"},404,c);

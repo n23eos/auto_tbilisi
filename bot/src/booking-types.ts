@@ -162,12 +162,17 @@ export interface CreateBookingInput {
   groupRevision: number;
   name: string;
   phone: string;
+  comment?: string;
   consentVersion: string;
   consentAt?: string;
   source: Exclude<BookingSource, "legacy">;
   studentChatId?: number;
   conversation?: ConversationFence;
   fence?: CommandFence;
+}
+
+export interface CreateBookingOptions {
+  websiteLeadChatId?: number;
 }
 
 export interface BookingReceipt {
@@ -186,6 +191,7 @@ export interface Booking {
   groupId: string | null;
   name: string | null;
   phone: string | null;
+  comment: string | null;
   studentChatId: number | null;
   source: BookingSource;
   status: BookingStatus;
