@@ -16,6 +16,29 @@ describe("booking HTTP contracts",()=>{
  it("public groups use snake fields/no-store, no PII and work independently of TG",async()=>{await seed();const response=await route(request('/api/v1/groups?service_id=theory_group'),config);expect(response?.status).toBe(200);expect(response?.headers.get('Cache-Control')).toBe('no-store');expect(response?.headers.get('Access-Control-Allow-Origin')).toBe('https://avtoshkola.ge');const data=await response!.json() as any;expect(data.groups[0]).toMatchObject({start_date:'2099-10-05',date_status:'planned',availability:'open'});expect(JSON.stringify(data)).not.toMatch(/phone|name|student_chat/);});
  it("publishes groups while online booking stays disabled",async()=>{await seed();const publicOnly={...config,PUBLIC_SCHEDULE_ENABLED:"true",BOOKING_ENABLED:"false",BOOKING_SECRET:undefined};const response=await route(request('/api/v1/groups?service_id=theory_group'),publicOnly);expect(response?.status).toBe(200);const data=await response!.json() as any;expect(data.booking_enabled).toBe(false);expect(data.groups[0]).toMatchObject({start_date:'2099-10-05',availability:'open'});const booking=await route(request('/api/v1/bookings',input({id:'group',revision:1})),publicOnly);expect(booking?.status).toBe(503);expect(await booking!.json()).toEqual({error:'booking_unconfigured'});});
  it("enables only public site bookings with a complete dedicated destination",async()=>{const g=await seed();const siteOnly={...config,BOOKING_ENABLED:"false",BOT_TOKEN:"test-token",SITE_LEADS_CHAT_ID:"812345678"};const groups=await route(request('/api/v1/groups?service_id=theory_group'),siteOnly);expect(groups?.status).toBe(200);expect((await groups!.json() as any).booking_enabled).toBe(true);const created=await route(request('/api/v1/bookings',{...input(g),source:"site_chat",comment:"  Перезвоните вечером  "}),siteOnly);expect(created?.status).toBe(201);const booking=await db.prepare("SELECT source,comment FROM bookings ORDER BY created_at DESC LIMIT 1").first();expect(booking).toEqual({source:"site_chat",comment:"Перезвоните вечером"});const notification=await db.prepare("SELECT recipient_key,recipient_role FROM outbox ORDER BY created_at DESC LIMIT 1").first();expect(notification).toEqual({recipient_key:"site_leads:812345678",recipient_role:"staff"});const admin=await route(new Request('https://admin.example.com/api/admin/v1/groups',{headers:{'Cf-Access-Jwt-Assertion':'test-staff'}}),siteOnly);expect(admin?.status).toBe(503);});
+ it("accepts and replays a phone consultation without any groups", async () => {
+  const siteOnly = {...config, BOOKING_ENABLED:"false", BOT_TOKEN:"test-token", SITE_LEADS_CHAT_ID:"812345678"};
+  const { group_revision: _revision, ...fields } = input({id:"unused", revision:1});
+  const body = {...fields, group_id:null, comment:"  Перезвоните вечером  "};
+  const path = "/api/v1/bookings";
+  const key = crypto.randomUUID();
+  const response = await route(request(path, body, key), siteOnly);
+  expect(response?.status).toBe(201);
+  const receipt = await response!.json();
+  expect(receipt).toMatchObject({message:"Заявка принята. Мы перезвоним вам для консультации.", contact_method:"phone"});
+  const replay = await route(request(path, {...body, turnstile_token:"new-token"}, key), siteOnly);
+  expect(replay?.status).toBe(200);
+  expect(await replay!.json()).toEqual(receipt);
+  expect((await route(request(path, {...body, source:"site_chat"}), siteOnly))?.status).toBe(400);
+  expect((await route(request(path, {...body, group_revision:1}), siteOnly))?.status).toBe(400);
+  expect(captcha).toHaveBeenCalledTimes(1);
+  expect((await db.prepare("SELECT group_id, source, comment FROM bookings").all()).results).toEqual([
+   {group_id:null, source:"site_form", comment:"Перезвоните вечером"},
+  ]);
+  expect((await db.prepare("SELECT group_id, recipient_key FROM outbox").all()).results).toEqual([
+   {group_id:null, recipient_key:"site_leads:812345678"},
+  ]);
+ });
  it("site-only mode fails closed for an invalid personal chat id",async()=>{await seed();const invalid={...config,PUBLIC_SCHEDULE_ENABLED:"true",BOOKING_ENABLED:"false",BOT_TOKEN:"test-token",SITE_LEADS_CHAT_ID:"-100500"};const groups=await route(request('/api/v1/groups?service_id=theory_group'),invalid);expect(groups?.status).toBe(200);expect((await groups!.json() as any).booking_enabled).toBe(false);const booking=await route(request('/api/v1/bookings',input({id:'group',revision:1})),invalid);expect(booking?.status).toBe(503);});
  it("preserves full mode and safe staff routing without a complete site destination",async()=>{const g=await seed();const fullMode={...config,SITE_LEADS_CHAT_ID:"812345678"};const created=await route(request('/api/v1/bookings',input(g)),fullMode);expect(created?.status).toBe(201);expect(await db.prepare("SELECT recipient_key,recipient_role FROM outbox ORDER BY created_at DESC LIMIT 1").first()).toEqual({recipient_key:"staff",recipient_role:"staff"});});
  it("preserves one receipt after response loss and changed CAPTCHA token",async()=>{const g=await seed(),body=input(g),key=crypto.randomUUID();const a=await route(request('/api/v1/bookings',body,key),config);expect(a?.status).toBe(201);const receipt=await a!.json();for(let i=0;i<10;i++){const res=await route(request('/api/v1/bookings',{...body,turnstile_token:`new-token-${i}`},key),config);expect(res?.status).toBe(200);expect(await res!.json()).toEqual(receipt);}expect(captcha).toHaveBeenCalledTimes(1);expect((await db.prepare('SELECT count(*) n FROM bookings').first<any>()).n).toBe(1);expect(Object.keys(receipt as object)).toEqual(['reference','status','message','contact_method']);expect(JSON.stringify(receipt)).not.toContain(body.phone);});

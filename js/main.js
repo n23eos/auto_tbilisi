@@ -126,7 +126,13 @@ document.documentElement.classList.add('has-js');
     fallback.append(message, actions);
     form.append(fallback);
     document.querySelector('[data-booking-lede]').textContent = 'Свяжитесь со школой, чтобы обсудить занятия. Консультация бесплатная, выбирать группу заранее не нужно.';
-    window.addEventListener('group-booking:select', event => startBooking(event.detail?.groupId), {once: true});
+    const entry = new AbortController();
+    const openBooking = groupId => {
+      entry.abort();
+      startBooking(groupId);
+    };
+    window.addEventListener('group-booking:select', event => openBooking(event.detail?.groupId), {signal: entry.signal});
+    document.querySelector('[data-hero-booking]')?.addEventListener('click', () => openBooking(), {signal: entry.signal});
     return;
   }
   if (bookingApi) {
@@ -141,7 +147,7 @@ document.documentElement.classList.add('has-js');
 
   function startBooking(groupId) {
     return Promise.all([
-      import('./booking-form.js?v=7'),
+      import('./booking-form.js?v=8'),
       import('./groups.js?v=6'),
     ]).then(([booking, groups]) => {
       form.querySelector('[data-consultation-fallback]')?.remove();

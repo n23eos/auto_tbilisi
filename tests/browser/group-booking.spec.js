@@ -11,9 +11,9 @@ function withBookingFixture(html) {
     .replace(/data-turnstile-sitekey="[^"]*"/, 'data-turnstile-sitekey="fixture-sitekey"');
 }
 
-function group({revision = 2, date = '2026-10-05', availability = 'open', enrollmentOpen = true} = {}) {
+function group({id = 'group-1', revision = 2, date = '2026-10-05', availability = 'open', enrollmentOpen = true} = {}) {
   return {
-    id: 'group-1', revision, start_date: date, start_time: '19:00',
+    id, revision, start_date: date, start_time: '19:00',
     date_status: 'planned', enrollment_open: enrollmentOpen, availability,
   };
 }
@@ -141,7 +141,7 @@ test('показывает актуальную группу и очищает �
   await expect(region.getByText('Дата предварительная')).toBeVisible();
   await region.getByRole('button', {name: 'Записаться в эту группу'}).click();
   await expect(page.locator('#cb-group')).toHaveValue('group-1');
-  await expect(page.getByRole('heading', {name: 'Записаться в группу'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Запись в группу или консультация'})).toBeVisible();
 
   state.groupsFail = true;
   await page.evaluate(() => window.dispatchEvent(new Event('group-booking:refresh')));
@@ -156,20 +156,16 @@ test('показывает актуальную группу и очищает �
   expect(await region.evaluate(node => node.getBoundingClientRect().right <= document.documentElement.clientWidth)).toBe(true);
 });
 
-test('пустое и закрытое расписание скрывают персональные поля, а повтор восстанавливает запись', async ({page, context}) => {
+test('отключенная онлайн-запись оставляет fallback, а повтор восстанавливает запись', async ({page, context}) => {
   const state = await bookingFixture(context);
-  state.groups = [];
+  state.bookingEnabled = false;
   await page.goto('/');
   const form = page.locator('#callback-form');
   const fallback = form.locator('[data-booking-fallback]');
   expect(await form.locator('[data-booking-field]').evaluateAll(nodes => nodes.every(node => node.hidden))).toBe(true);
-  await expect(fallback).toContainText('Ближайшая группа еще не опубликована');
+  await expect(fallback).toContainText('Онлайн-запись пока не подключена');
 
-  state.groups = [group({availability: 'closed', enrollmentOpen: false})];
-  await fallback.getByRole('button', {name: 'Обновить расписание'}).click();
-  await expect(fallback).toContainText('Сейчас нет группы с открытой записью');
-  expect(await form.locator('[data-booking-field]').evaluateAll(nodes => nodes.every(node => node.hidden))).toBe(true);
-
+  state.bookingEnabled = true;
   state.groups = [group({revision: 3, date: '2026-10-12'})];
   await fallback.getByRole('button', {name: 'Обновить расписание'}).click();
   await expect(fallback).toBeHidden();
@@ -177,6 +173,84 @@ test('пустое и закрытое расписание скрывают п�
   await expect(form.locator('#cb-group option[value="group-1"]')).toContainText('12 октября 2026 г.');
   await expect(form.getByRole('button', {name: 'Отправить заявку'})).toBeEnabled();
 });
+
+for (const url of ['/', '/?from=training&goal=practice']) {
+  test(`hero CTA ведет к форме группы или консультации на ${url}`, async ({page, context}) => {
+    await bookingFixture(context);
+    await page.goto(url);
+    await page.getByRole('button', {name: 'Закрыть чат'}).click();
+    const cta = page.getByRole('link', {name: 'Записаться в группу / консультация'});
+    await expect(cta).toHaveAttribute('href', '#callback-form');
+    await cta.click();
+    await expect(page).toHaveURL(/#callback-form$/);
+    await expect(page.locator('#callback-form .callback__title')).toBeInViewport();
+    await expect(page.locator('#cb-group')).toBeVisible();
+    await expect(page.locator('#cb-group')).toHaveValue('consultation');
+  });
+}
+
+test('обновление сохраняет открытую группу и сбрасывает согласие, если места закончились', async ({page, context}) => {
+  const state = await bookingFixture(context);
+  await page.goto('/');
+  const form = page.locator('#callback-form');
+  const select = form.locator('#cb-group');
+  const consent = form.locator('[data-booking-consent]');
+  await page.getByRole('button', {name: 'Закрыть чат'}).click();
+  await select.selectOption('group-1');
+  await consent.check();
+
+  const refresh = async () => {
+    const response = page.waitForResponse('https://booking.test/api/v1/groups?service_id=theory_group');
+    await page.evaluate(() => window.dispatchEvent(new Event('group-booking:refresh')));
+    await response;
+  };
+  state.groups = [state.group, group({id: 'group-2', date: '2026-10-12'})];
+  await refresh();
+  await expect(select.locator('option[value="group-2"]')).toHaveCount(1);
+  await expect(select).toHaveValue('group-1');
+  await expect(consent).toBeChecked();
+
+  state.groups[0] = {...state.group, availability: 'full'};
+  await refresh();
+  await expect(select).toHaveValue('consultation');
+  await expect(consent).not.toBeChecked();
+  await expect(form.locator('[data-booking-fail]')).toContainText('статус выбранной группы изменились');
+});
+
+for (const schedule of [
+  {name: 'пустом', groups: []},
+  {name: 'полном', groups: [group({availability: 'full', enrollmentOpen: false})]},
+]) {
+  test(`консультация остается доступной при ${schedule.name} расписании`, async ({page, context}) => {
+    const state = await bookingFixture(context);
+    state.groups = schedule.groups;
+    await page.goto('/');
+
+    const form = page.locator('#callback-form');
+    const purpose = form.locator('select:has(option[value="consultation"])');
+    await expect(purpose).toHaveValue('consultation');
+    await expect(purpose.locator('option[value="consultation"]')).toHaveText('Проконсультироваться по телефону');
+    await expect(form.locator('#cb-name')).toBeVisible();
+    await expect(form.locator('#cb-phone')).toBeVisible();
+
+    await form.locator('#cb-name').fill('Анна');
+    await form.locator('#cb-phone').fill('+995 599 12 34 56');
+    await form.locator('[data-booking-consent]').check();
+    await expect(form.getByText('Проверка пройдена')).toBeVisible();
+    await form.getByRole('button', {name: 'Отправить заявку'}).click();
+    await expect(form.locator('[data-booking-success]')).toContainText('GR-TEST-1');
+
+    const body = state.bookingCalls.at(-1).body;
+    expect(body).toMatchObject({
+      group_id: null,
+      name: 'Анна',
+      phone: '+995599123456',
+      consent: true,
+      source: 'site_form',
+    });
+    expect(body).not.toHaveProperty('group_revision');
+  });
+}
 
 for (const example of [
   {query: 'from=training&goal=theory', message: 'Здравствуйте! После тренажера ПДД хочу проконсультироваться по занятиям по теории.'},

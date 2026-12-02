@@ -158,8 +158,8 @@ export interface ConversationFence {
 }
 
 export interface CreateBookingInput {
-  groupId: string;
-  groupRevision: number;
+  groupId: string | null;
+  groupRevision?: number;
   name: string;
   phone: string;
   comment?: string;
@@ -179,7 +179,7 @@ export interface BookingReceipt {
   id: string;
   reference: string;
   status: "pending";
-  groupId: string;
+  groupId: string | null;
   revision: number;
   notificationState: "pending";
   contactMethod: "telegram" | "phone";

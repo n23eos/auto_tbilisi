@@ -143,6 +143,29 @@ describe("outbox dispatcher", () => {
     ).first()).toEqual({ state: "sent", provider_message_id: "81", last_error_code: null });
   });
 
+  it("доставляет телефонную консультацию с контактом и без даты группы", async () => {
+    const chatId = 812345678;
+    await createBooking(db, {
+      groupId: null,
+      source: "site_form",
+      name: "Иван Тест",
+      phone: "+995599000888",
+      consentVersion: "booking-v1",
+    }, crypto.randomUUID(), "x".repeat(64), undefined, { websiteLeadChatId: chatId });
+
+    const calls: unknown[] = [];
+    const fetchFn = vi.fn(async (_url: string, init: RequestInit) => {
+      calls.push(JSON.parse(String(init.body)));
+      return siteReceipt(init, 88);
+    }) as unknown as typeof fetch;
+
+    expect(await dispatchOutbox(workerEnv(fetchFn, chatId), { scope: "site_leads" })).toBe(1);
+    expect(calls).toEqual([{
+      chat_id: chatId,
+      text: "Заявка с сайта\nИмя: Иван Тест\nТелефон: +995599000888\nТелефонная консультация\nСогласие: да (booking-v1)",
+    }]);
+  });
+
   it("site-only выборка не захватывает staff и student события", async () => {
     const chatId = 823456789;
     await websiteBooking("82", chatId, "site_form", "2099-10-06");

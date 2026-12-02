@@ -16,7 +16,10 @@ function wire(value:unknown):unknown {
  return value;
 }
 function internal(value:Record<string,unknown>):Record<string,unknown>{return Object.fromEntries(Object.entries(value).map(([k,v])=>[k.replace(/_([a-z])/g,(_,c)=>c.toUpperCase()),v]));}
-function receipt(value:{reference:string;status:string;contactMethod:string}){return {reference:value.reference,status:value.status,message:"Заявка принята. Ожидает подтверждения администратора",contact_method:value.contactMethod};}
+function receipt(value:{reference:string;status:string;contactMethod:string;groupId:string|null}){
+ const message=value.groupId===null?"Заявка принята. Мы перезвоним вам для консультации.":"Заявка принята. Ожидает подтверждения администратора";
+ return {reference:value.reference,status:value.status,message,contact_method:value.contactMethod};
+}
 function json(body:unknown,status=200,headers?:HeadersInit){return new Response(JSON.stringify(wire(body)),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...Object.fromEntries(new Headers(headers))}});}
 async function body(request:Request):Promise<Record<string,unknown>>{
  if(!request.headers.get("Content-Type")?.startsWith("application/json"))throw new DomainError("invalid_content_type",400);

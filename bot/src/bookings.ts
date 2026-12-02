@@ -113,14 +113,19 @@ function normalizeComment(value: string | undefined): string | undefined {
   return normalized;
 }
 
-function integer(value: number, code: string): number {
-  if (!Number.isInteger(value) || value < 1 || value > Number.MAX_SAFE_INTEGER) {
+function integer(value: number | undefined, code: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > Number.MAX_SAFE_INTEGER) {
     throw new DomainError(code, 400);
   }
   return value;
 }
 
-function normalizedCreateInput(input: CreateBookingInput): Omit<CreateBookingInput, "consentAt"> {
+type NormalizedBookingInput = Omit<CreateBookingInput, "consentAt" | "groupId" | "groupRevision"> & (
+  | { groupId: string; groupRevision: number }
+  | { groupId: null }
+);
+
+function normalizedCreateInput(input: CreateBookingInput): NormalizedBookingInput {
   if (!input || typeof input !== "object") throw new DomainError("invalid_booking", 400);
   if (Object.keys(input).some((key) => ![
     "groupId",
@@ -135,7 +140,13 @@ function normalizedCreateInput(input: CreateBookingInput): Omit<CreateBookingInp
     "conversation",
     "fence",
   ].includes(key))) throw new DomainError("invalid_fields", 400);
-  if (typeof input.groupId !== "string" || !input.groupId) throw new DomainError("invalid_group", 400);
+  if (input.groupId === null) {
+    if (input.source !== "site_form" || input.groupRevision !== undefined || input.conversation || input.fence) {
+      throw new DomainError("invalid_group", 400);
+    }
+  } else if (typeof input.groupId !== "string" || !input.groupId) {
+    throw new DomainError("invalid_group", 400);
+  }
   if (!(["telegram", "site_form", "site_chat"] as const).includes(input.source)) {
     throw new DomainError("invalid_source", 400);
   }
@@ -164,9 +175,11 @@ function normalizedCreateInput(input: CreateBookingInput): Omit<CreateBookingInp
     }
   }
   const comment = normalizeComment(input.comment);
+  const destination = input.groupId === null
+    ? { groupId: null }
+    : { groupId: input.groupId, groupRevision: integer(input.groupRevision, "invalid_group_revision") };
   return {
-    groupId: input.groupId,
-    groupRevision: integer(input.groupRevision, "invalid_group_revision"),
+    ...destination,
     name: normalizeName(input.name),
     phone: normalizePhone(input.phone),
     ...(comment === undefined ? {} : { comment }),
@@ -223,7 +236,7 @@ function groupPublicDetails(row: GroupAdmissionRow | null): Record<string, unkno
 
 async function classifyAdmissionFailure(
   db: D1Database,
-  input: ReturnType<typeof normalizedCreateInput>,
+  input: Extract<NormalizedBookingInput, { groupId: string }>,
   now: Date,
 ): Promise<DomainError> {
   if (input.fence) {
@@ -288,9 +301,12 @@ export async function createBooking(
     notificationState: "pending",
     contactMethod: input.source === "telegram" ? "telegram" : "phone",
   };
-  const groupGuardId = `${idempotencyKey}:group`;
-  const statements: D1PreparedStatement[] = [
-    revisionGuard(
+  const statements: D1PreparedStatement[] = [];
+  const guardIds: string[] = [];
+  if (input.groupId !== null) {
+    const groupGuardId = `${idempotencyKey}:group`;
+    guardIds.push(groupGuardId);
+    statements.push(revisionGuard(
       db,
       groupGuardId,
       input.groupRevision,
@@ -301,9 +317,8 @@ export async function createBooking(
            SELECT COUNT(*) FROM bookings b WHERE b.group_id = g.id AND b.status = 'confirmed'
          )`,
       [input.groupId, createdAt],
-    ),
-  ];
-  const guardIds = [groupGuardId];
+    ));
+  }
   if (input.fence) {
     const fenceGuardId = `${idempotencyKey}:fence`;
     guardIds.push(fenceGuardId);
@@ -406,7 +421,7 @@ export async function createBooking(
       now,
     });
   } catch (error) {
-    if (error instanceof DomainError) throw error;
+    if (error instanceof DomainError || input.groupId === null) throw error;
     throw await classifyAdmissionFailure(db, input, now);
   }
 }

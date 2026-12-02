@@ -1,5 +1,6 @@
 import {canBookGroup, formatGroupDate, groupStatusText, validateGroupsPayload} from './groups-logic.js?v=2';
 
+const CONSULTATION = 'consultation';
 const CONSENT_VERSION = 'group-booking-v2-2026-12-01';
 const TURNSTILE_SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
 let turnstileLoader;
@@ -137,7 +138,8 @@ export function mountBookingForm(form, {
   const fail = find(form, 'fail', '.callback__fail');
   const title = form.querySelector('.callback__title, [data-booking-title]');
   const label = form.querySelector('.callback__submit-label, [data-booking-submit-label]');
-  const lede = source === 'site_form' ? document.querySelector('[data-booking-lede]') : null;
+  const offersConsultation = source === 'site_form';
+  const lede = offersConsultation ? document.querySelector('[data-booking-lede]') : null;
   const fieldNodes = [...new Set([
     groupSelect?.closest('[data-booking-only], .callback__field, label'),
     nameInput?.closest('.callback__field, label'),
@@ -165,17 +167,18 @@ export function mountBookingForm(form, {
 
   fieldNodes.forEach(node => { node.dataset.bookingField = ''; });
   form.querySelectorAll('[data-callback-only]').forEach(node => { node.hidden = true; });
-  if (title) title.textContent = 'Записаться в группу';
+  if (title) title.textContent = offersConsultation ? 'Запись в группу или консультация' : 'Записаться в группу';
   if (label) label.textContent = 'Отправить заявку';
 
   function renderAvailability(state) {
     const groups = snapshot?.groups || [];
-    bookingAvailable = Boolean(sitekey && !captchaFailed && groups.some(canBookGroup));
+    const acceptingConsultations = offersConsultation && snapshot?.booking_enabled === true;
+    bookingAvailable = Boolean(sitekey && !captchaFailed && (acceptingConsultations || groups.some(canBookGroup)));
     fieldNodes.forEach(node => { node.hidden = !bookingAvailable; });
     if (submit) submit.disabled = !bookingAvailable || busy || !captchaToken;
     fallback.hidden = bookingAvailable;
     if (lede) lede.textContent = bookingAvailable
-      ? 'Выберите группу, оставьте имя и телефон. Мы свяжемся с вами для подтверждения места. Для консультации можно написать или позвонить напрямую.'
+      ? 'Выберите дату группы или консультацию, оставьте имя и телефон. Мы вам перезвоним.'
       : 'Напишите нам или позвоните, чтобы обсудить обучение и ближайшие группы. Консультация бесплатная.';
     fallback.querySelector('button').textContent = captchaFailed ? 'Обновить страницу' : 'Обновить расписание';
     if (bookingAvailable) return;
@@ -200,6 +203,7 @@ export function mountBookingForm(form, {
     const previousGroup = snapshot?.groups?.find(group => group.id === selectedId);
     const nextGroup = nextSnapshot?.groups?.find(group => group.id === selectedId);
     const selectionChanged = Boolean(previousGroup && (!nextGroup
+      || !canBookGroup(nextGroup)
       || previousGroup.revision !== nextGroup.revision
       || previousGroup.start_date !== nextGroup.start_date
       || previousGroup.start_time !== nextGroup.start_time));
@@ -210,8 +214,10 @@ export function mountBookingForm(form, {
     if (!groupSelect) return;
     const options = [];
     const placeholder = document.createElement('option');
-    placeholder.value = '';
-    placeholder.textContent = snapshot?.groups?.length ? 'Выберите дату' : 'Расписание недоступно';
+    placeholder.value = offersConsultation ? CONSULTATION : '';
+    placeholder.textContent = offersConsultation
+      ? 'Проконсультироваться по телефону'
+      : (snapshot?.groups?.length ? 'Выберите дату' : 'Расписание недоступно');
     options.push(placeholder);
     for (const group of snapshot?.groups || []) {
       const option = document.createElement('option');
@@ -224,7 +230,7 @@ export function mountBookingForm(form, {
     if (selectedId && (snapshot?.groups || []).some(group => group.id === selectedId && canBookGroup(group))) {
       groupSelect.value = selectedId;
     }
-    groupSelect.disabled = !(snapshot?.groups || []).some(canBookGroup);
+    groupSelect.disabled = !bookingAvailable;
     if (selectionChanged) {
       consent.checked = false;
       pending = null;
@@ -244,6 +250,7 @@ export function mountBookingForm(form, {
   }
 
   function businessBody() {
+    const consultation = offersConsultation && groupSelect?.value === CONSULTATION;
     const group = snapshot?.groups?.find(item => item.id === groupSelect?.value);
     const name = nameInput?.value.trim() || '';
     const phone = normalizePhone(phoneInput?.value);
@@ -254,7 +261,7 @@ export function mountBookingForm(form, {
     setFieldError(form, nameInput, !validName);
     setFieldError(form, phoneInput, !validPhone);
     setFieldError(form, commentInput, !validComment);
-    if (!group || !canBookGroup(group)) {
+    if (!consultation && (!group || !canBookGroup(group))) {
       groupSelect?.focus();
       showFailure('Выберите открытую группу из актуального расписания.');
       return null;
@@ -276,8 +283,7 @@ export function mountBookingForm(form, {
       return null;
     }
     const body = {
-      group_id: group.id,
-      group_revision: group.revision,
+      ...(consultation ? {group_id: null} : {group_id: group.id, group_revision: group.revision}),
       name,
       phone,
       consent_version: CONSENT_VERSION,
@@ -315,6 +321,7 @@ export function mountBookingForm(form, {
         nameInput.value = '';
         phoneInput.value = '';
         if (commentInput) commentInput.value = '';
+        if (offersConsultation) groupSelect.value = CONSULTATION;
         consent.checked = false;
         if (typeof window.gtag === 'function') window.gtag('event', 'generate_lead', {method: source});
         return;

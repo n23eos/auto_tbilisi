@@ -252,7 +252,7 @@ function siteLeadMessage(booking: BookingDelivery): string | null {
     "Заявка с сайта",
     `Имя: ${booking.name}`,
     `Телефон: ${booking.phone}`,
-    `Дата и время группы: ${group} (Тбилиси)`,
+    booking.group_id === null ? "Телефонная консультация" : `Дата и время группы: ${group} (Тбилиси)`,
     `Согласие: да (${booking.consent_version})`,
   ];
   if (booking.comment) lines.push(`Комментарий: ${booking.comment}`);
@@ -300,14 +300,14 @@ function staffMessage(env: Env, booking: BookingDelivery): {
   const origin = env.ADMIN_ORIGIN?.replace(/\/$/, "");
   const buttons: { text: string; callback_data?: string; url?: string }[][] = [];
   if (origin) buttons.push([{ text: "Открыть запись", url: `${origin}/admin/#/bookings/${encodeURIComponent(booking.id)}` }]);
-  if (booking.status === "pending") {
+  if (booking.status === "pending" && booking.group_id !== null) {
     buttons.push([
       { text: "Подтвердить", callback_data: `bk:${booking.public_reference}:${booking.revision}:c` },
       { text: "Отклонить", callback_data: `bk:${booking.public_reference}:${booking.revision}:d` },
     ]);
   }
   return {
-    text: `Новая запись <b>${reference}</b>\nГруппа: ${group}\nСтатус: ${escapeHtml(booking.status)}`,
+    text: `Новая запись <b>${reference}</b>\n${booking.source === "site_form" && booking.group_id === null ? "Телефонная консультация" : `Группа: ${group}`}\nСтатус: ${escapeHtml(booking.status)}`,
     keyboard: { inline_keyboard: buttons },
   };
 }
