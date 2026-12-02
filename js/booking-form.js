@@ -1,6 +1,7 @@
 import {canBookGroup, formatGroupDate, groupStatusText, validateGroupsPayload} from './groups-logic.js?v=2';
 
 const CONSULTATION = 'consultation';
+const GOOGLE_ADS_LEAD = 'AW-18571574935/cmrICO-NxsMdEJf9zpdF';
 const CONSENT_VERSION = 'group-booking-v2-2026-12-01';
 const TURNSTILE_SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
 let turnstileLoader;
@@ -312,9 +313,10 @@ export function mountBookingForm(form, {
       const result = await postBooking(api, {...pending.body, turnstile_token: captchaToken}, pending.key);
       resetCaptcha();
       if (result.ok && (result.status === 200 || result.status === 201)) {
+        const reference = typeof result.data?.reference === 'string' ? result.data.reference : '';
         if (success) {
-          const reference = typeof result.data.reference === 'string' ? ` Номер: ${result.data.reference}.` : '';
-          success.textContent = `${result.data.message || 'Заявка принята. Ожидает подтверждения администратора.'}${reference}`;
+          const receipt = reference ? ` Номер: ${reference}.` : '';
+          success.textContent = `${result.data?.message || 'Заявка принята. Ожидает подтверждения администратора.'}${receipt}`;
           success.hidden = false;
         }
         pending = null;
@@ -323,7 +325,16 @@ export function mountBookingForm(form, {
         if (commentInput) commentInput.value = '';
         if (offersConsultation) groupSelect.value = CONSULTATION;
         consent.checked = false;
-        if (typeof window.gtag === 'function') window.gtag('event', 'generate_lead', {method: source});
+        try {
+          if (typeof window.gtag === 'function') {
+            window.gtag('event', 'generate_lead', {method: source});
+            if (reference) {
+              window.gtag('event', 'conversion', {send_to: GOOGLE_ADS_LEAD, transaction_id: reference});
+            }
+          }
+        } catch {
+          // Сбой счетчика не должен менять результат принятой заявки.
+        }
         return;
       }
       const code = result.data?.error || result.data?.code;

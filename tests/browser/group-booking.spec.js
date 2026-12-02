@@ -29,6 +29,10 @@ async function bookingFixture(context) {
     externalCalls: [],
     bookingMode: 'success',
   };
+  await context.addInitScript(() => {
+    window.bookingAdEvents = [];
+    window.gtag = (...args) => window.bookingAdEvents.push(args);
+  });
   await context.route(/^http:\/\/127\.0\.0\.1:8881\/(?:\?.*)?$/, route => {
     return route.fulfill({contentType: 'text/html; charset=utf-8', body: withBookingFixture(source)});
   });
@@ -333,6 +337,11 @@ test('вход из объявления на #groups открывает фор�
   });
   await expect(form.locator('#cb-comment')).toHaveValue('');
   expect(state.externalCalls).toEqual([]);
+  const events = await page.evaluate(() => window.bookingAdEvents.filter(([, name]) => name === 'conversion'));
+  expect(events).toEqual([['event', 'conversion', {
+    send_to: 'AW-18571574935/cmrICO-NxsMdEJf9zpdF',
+    transaction_id: 'GR-TEST-1',
+  }]]);
 });
 
 test('комментарий длиннее 500 символов не отправляется', async ({page, context}) => {
@@ -387,6 +396,7 @@ test('повтор после сети сохраняет key, а новая д�
 
   await form.getByRole('button', {name: 'Отправить заявку'}).click();
   await expect(form.locator('[data-booking-fail]')).toContainText('Ответ сервера не получен');
+  expect(await page.evaluate(() => window.bookingAdEvents.some(([, name]) => name === 'conversion'))).toBe(false);
   await form.getByRole('button', {name: 'Отправить заявку'}).click();
   await expect(form.locator('[data-booking-fail]')).toContainText('Дата или статус группы изменились');
   await expect(form.locator('[data-booking-consent]')).not.toBeChecked();

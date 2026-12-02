@@ -147,7 +147,7 @@ document.documentElement.classList.add('has-js');
 
   function startBooking(groupId) {
     return Promise.all([
-      import('./booking-form.js?v=8'),
+      import('./booking-form.js?v=9'),
       import('./groups.js?v=6'),
     ]).then(([booking, groups]) => {
       form.querySelector('[data-consultation-fallback]')?.remove();
